@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Legionella Report Extractor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@500;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root{
+    --bg:#131313;
+    --panel:#1b1b1b;
+    --panel-2:#212121;
+    --border:#2c2c2c;
+    --border-hover:#3a3a3a;
+    --text:#e9e9e9;
+    --text-dim:#8f8f8f;
+    --text-faint:#5f5f5f;
+    --orange:#ffa238;
+    --blue:#6babff;
+    --ok:#5ed08a;
+    --warn:#ff6868;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:'DM Mono', monospace;
+    min-height:100vh;
+    padding:24px 16px 80px;
+  }
+  .wrap{max-width:880px; margin:0 auto;}
+  header{margin-bottom:28px;}
+  h1{
+    font-family:'Syne', sans-serif;
+    font-weight:800;
+    font-size:clamp(24px,5vw,32px);
+    letter-spacing:-0.02em;
+    display:flex; align-items:center; gap:10px;
+  }
+  h1 .dot{color:var(--orange);}
+  .sub{color:var(--text-dim); font-size:13px; margin-top:8px; line-height:1.5;}
+
+  .card{
+    background:var(--panel);
+    border:1px solid var(--border);
+    border-radius:14px;
+    padding:20px;
+    margin-bottom:16px;
+  }
+
+  #dropzone{
+    border:2px dashed var(--border);
+    border-radius:14px;
+    padding:36px 20px;
+    text-align:center;
+    cursor:pointer;
+    transition:border-color .15s, background .15s;
+    min-height:48px;
+  }
+  #dropzone:hover, #dropzone.drag{
+    border-color:var(--orange);
+    background:#1d1a14;
+  }
+  #dropzone .icon{font-size:30px; margin-bottom:10px;}
+  #dropzone .main{font-family:'Syne',sans-serif; font-weight:600; font-size:16px;}
+  #dropzone .hint{color:var(--text-faint); font-size:12px; margin-top:6px;}
+  #fileInput{display:none;}
+
+  .filebar{
+    display:flex; align-items:center; justify-content:space-between;
+    gap:12px; flex-wrap:wrap;
+  }
+  .filebar .name{font-size:13px; color:var(--text);}
+  .filebar .name .fn{color:var(--blue);}
+  button{
+    font-family:'DM Mono', monospace;
+    font-size:13px;
+    border-radius:9px;
+    border:1px solid var(--border);
+    background:var(--panel-2);
+    color:var(--text);
+    padding:10px 16px;
+    cursor:pointer;
+    min-height:48px;
+    transition:border-color .15s, background .15s, color .15s;
+  }
+  button:hover{border-color:var(--border-hover);}
+  button.primary{
+    background:var(--orange);
+    color:#131313;
+    font-weight:700;
+    border-color:var(--orange);
+  }
+  button.primary:hover{filter:brightness(1.08);}
+  button:disabled{opacity:.4; cursor:not-allowed;}
+
+  #status{
+    font-size:12px; color:var(--text-dim); margin-top:10px; min-height:16px;
+  }
+
+  .section-title{
+    font-family:'Syne', sans-serif;
+    font-weight:700;
+    font-size:14px;
+    color:var(--text-dim);
+    text-transform:uppercase;
+    letter-spacing:.06em;
+    margin:26px 0 12px;
+  }
+
+  .field{
+    background:var(--panel);
+    border:1px solid var(--border);
+    border-radius:12px;
+    padding:0;
+    margin-bottom:10px;
+    overflow:hidden;
+    cursor:pointer;
+    transition:border-color .15s, background .15s;
+    display:flex;
+  }
+  .field:hover{border-color:var(--blue);}
+  .field.copied{border-color:var(--ok);}
+  .field.missing{cursor:default;}
+  .field.missing:hover{border-color:var(--warn);}
+  .field-accent{width:4px; background:var(--blue); flex-shrink:0;}
+  .field.missing .field-accent{background:var(--warn);}
+  .field-body{padding:14px 16px; flex:1; min-width:0;}
+  .field-top{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    margin-bottom:6px;
+  }
+  .field-name{
+    font-family:'Syne', sans-serif;
+    font-weight:600;
+    font-size:13px;
+    color:var(--orange);
+  }
+  .field-tag{
+    font-size:10px; color:var(--text-faint); white-space:nowrap;
+  }
+  .field-value{
+    font-size:13px; line-height:1.55; color:var(--text);
+    white-space:pre-wrap; word-break:break-word;
+  }
+  .field-value.empty{color:var(--warn); font-style:italic;}
+  .field-copy-hint{
+    font-size:10px; color:var(--text-faint); margin-top:8px;
+  }
+  .field.copied .field-copy-hint{color:var(--ok);}
+
+  #photos{
+    display:grid;
+    grid-template-columns:repeat(auto-fill, minmax(140px,1fr));
+    gap:10px;
+  }
+  .photo{
+    background:var(--panel);
+    border:1px solid var(--border);
+    border-radius:12px;
+    overflow:hidden;
+  }
+  .photo img{width:100%; height:110px; object-fit:cover; display:block;}
+  .photo .meta{
+    padding:8px 10px; display:flex; align-items:center; justify-content:space-between; gap:6px;
+  }
+  .photo .meta span{font-size:10px; color:var(--text-dim);}
+  .photo .meta button{
+    padding:6px 10px; min-height:36px; font-size:11px; border-radius:7px;
+  }
+  #photosEmpty{color:var(--text-faint); font-size:12px;}
+  #downloadAllWrap{margin-top:10px; display:none;}
+
+  .hidden{display:none !important;}
+
+  ::-webkit-scrollbar{width:8px;}
+  ::-webkit-scrollbar-thumb{background:var(--border-hover); border-radius:4px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Legionella Report Extractor<span class="dot">.</span></h1>
+    <div class="sub">Upload a previous year's PDF report. Pre-defined fields are pulled automatically — click any field to copy it to your clipboard.</div>
+  </header>
+
+  <div class="card">
+    <div id="dropzone">
+      <div class="icon">📄</div>
+      <div class="main">Drop PDF here, or click to browse</div>
+      <div class="hint">GoFormz Legionella Risk Assessment · ~24 pages</div>
+    </div>
+    <input type="file" id="fileInput" accept="application/pdf">
+    <div id="filebarWrap" class="hidden" style="margin-top:14px;">
+      <div class="filebar">
+        <div class="name">Loaded: <span class="fn" id="fileName"></span></div>
+        <div style="display:flex; gap:8px;">
+          <button id="reprocessBtn">Re-run</button>
+          <button id="clearBtn">Clear</button>
+        </div>
+      </div>
+    </div>
+    <div id="status"></div>
+  </div>
+
+  <div id="results" class="hidden">
+    <div class="section-title">Extracted fields</div>
+    <div id="fields"></div>
+
+    <div class="section-title">Photos</div>
+    <div id="photos"></div>
+    <div id="photosEmpty">No photos extracted yet.</div>
+    <div id="downloadAllWrap"><button id="downloadAllBtn">⬇ Download all photos (.zip)</button></div>
+  </div>
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+/* =========================================================================
+   FIELD CONFIG — developer-configurable.
+   Each entry defines how to locate a value in the two-column GoFormz layout:
+     page      : 1-indexed PDF page the field lives on
+     label     : text (or leading substring) of the left-column label
+     boundary  : text of the label/heading that marks the END of this field's
+                 value cell (the next row down). Can be another field label
+                 or a section heading.
+     name      : display name shown in the app
+     transform : optional function(rawText) -> string, for "smart" fields
+                 (developer can add normalisation/standardisation logic here)
+   ========================================================================= */
+const FIELD_CONFIG = [
+  {
+    key: 'propertyType',
+    name: 'Property Type',
+    page: 1,
+    label: 'Property type:',
+    boundary: 'Assessment date:',
+  },
+  {
+    key: 'systemOverview',
+    name: 'System Overview (boiler/water heater, rooms served, outlets)',
+    page: 6,
+    label: 'Brief overview of system including boiler/water',
+    boundary: 'Description of current control strategy, if any:',
+  },
+  {
+    key: 'part6Issues',
+    name: 'Part 6 — Issues Identified (Shower Heads / Taps / Spray Outlets)',
+    page: 14,
+    label: 'Issue(s) identified/comments:',
+    boundary: 'Risk rating:',
+  },
+  {
+    key: 'part6Recs',
+    name: 'Part 6 — Recommendations (Shower Heads / Taps / Spray Outlets)',
+    page: 14,
+    label: 'Recommendation(s):',
+    boundary: 'Shower heads and other spray outlets - control measures:',
+  },
+  {
+    key: 'part7Recs',
+    name: 'Part 7 — Recommendations (Pipework)',
+    page: 16,
+    label: 'Recommendation(s):',
+    boundary: 'Photo(s) of Blind ends in pipework:',
+  },
+  {
+    key: 'certRef',
+    name: 'Certificate Reference',
+    page: 24,
+    label: 'Certificate Reference:',
+    boundary: 'Legionella Risk Assessment For:',
+    // "smart" example: strip stray whitespace only — exact copy otherwise
+    transform: (v) => v.replace(/\s+/g, '').trim(),
+  },
+];
+
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+const filebarWrap = document.getElementById('filebarWrap');
+const fileNameEl = document.getElementById('fileName');
+const statusEl = document.getElementById('status');
+const resultsEl = document.getElementById('results');
+const fieldsEl = document.getElementById('fields');
+const photosEl = document.getElementById('photos');
+const photosEmptyEl = document.getElementById('photosEmpty');
+const downloadAllWrap = document.getElementById('downloadAllWrap');
+const downloadAllBtn = document.getElementById('downloadAllBtn');
+
+let currentFile = null;
+let extractedPhotos = []; // {name, blob, url}
+
+dropzone.addEventListener('click', () => fileInput.click());
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.classList.remove('drag');
+  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', e => {
+  if (e.target.files.length) handleFile(e.target.files[0]);
+});
+document.getElementById('clearBtn').addEventListener('click', reset);
+document.getElementById('reprocessBtn').addEventListener('click', () => {
+  if (currentFile) processFile(currentFile);
+});
+
+function reset() {
+  currentFile = null;
+  extractedPhotos.forEach(p => URL.revokeObjectURL(p.url));
+  extractedPhotos = [];
+  filebarWrap.classList.add('hidden');
+  resultsEl.classList.add('hidden');
+  fileInput.value = '';
+  statusEl.textContent = '';
+}
+
+function handleFile(file) {
+  if (file.type !== 'application/pdf') {
+    statusEl.textContent = 'Please upload a PDF file.';
+    return;
+  }
+  currentFile = file;
+  fileNameEl.textContent = file.name;
+  filebarWrap.classList.remove('hidden');
+  processFile(file);
+}
+
+async function processFile(file) {
+  resultsEl.classList.add('hidden');
+  fieldsEl.innerHTML = '';
+  photosEl.innerHTML = '';
+  extractedPhotos.forEach(p => URL.revokeObjectURL(p.url));
+  extractedPhotos = [];
+  statusEl.textContent = 'Reading PDF…';
+
+  try {
+    const buf = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+
+    statusEl.textContent = `Extracting fields (0/${FIELD_CONFIG.length})…`;
+    const results = {};
+    for (let i = 0; i < FIELD_CONFIG.length; i++) {
+      const cfg = FIELD_CONFIG[i];
+      let raw = null;
+      try {
+        raw = await extractField(pdf, cfg.page, cfg.label, cfg.boundary);
+      } catch (err) {
+        console.error('Field extraction failed:', cfg.key, err);
+      }
+      if (raw && cfg.transform) raw = cfg.transform(raw);
+      results[cfg.key] = raw;
+      statusEl.textContent = `Extracting fields (${i + 1}/${FIELD_CONFIG.length})…`;
+    }
+    renderFields(results);
+
+    statusEl.textContent = 'Extracting photos…';
+    await extractPhotos(pdf);
+    renderPhotos();
+
+    resultsEl.classList.remove('hidden');
+    statusEl.textContent = `Done — processed ${pdf.numPages} pages.`;
+  } catch (err) {
+    console.error(err);
+    statusEl.textContent = 'Could not read this PDF. Is it a valid, text-based PDF?';
+  }
+}
+
+/* ---------- Field extraction: position-based two-column parsing ----------
+   GoFormz tables put labels in a left column starting near the page margin
+   and values in a right column whose x-offset VARIES from table to table
+   (e.g. ~195pt in one table, ~320pt in another on the same page). A single
+   fixed x-threshold can't handle that reliably, so instead each row is
+   classified using its own structure:
+     - Rows that START near the page's left margin are "label rows": we
+       look for the single biggest horizontal gap between words in that
+       row and split there (text before = label, text after = inline
+       value, if any is present on that same line).
+     - Rows that DON'T start near the margin are indented continuation
+       rows (a value wrapping onto a second/third line) — the whole row
+       is treated as value content.
+   This mirrors how the underlying table cells are actually laid out.
+------------------------------------------------------------------------- */
+async function extractField(pdf, pageNum, labelText, boundaryText) {
+  if (pageNum > pdf.numPages) return null;
+  const page = await pdf.getPage(pageNum);
+  const content = await page.getTextContent();
+
+  const items = content.items
+    .filter(it => it.str && it.str.trim().length)
+    .map(it => ({
+      str: it.str,
+      x: it.transform[4],
+      y: it.transform[5],
+      w: it.width || it.str.length * (it.height ? it.height * 0.5 : 5),
+    }));
+  if (!items.length) return null;
+
+  const Y_TOL = 4;
+  const rows = [];
+  items.forEach(it => {
+    let row = rows.find(r => Math.abs(r.y - it.y) < Y_TOL);
+    if (!row) { row = { y: it.y, items: [] }; rows.push(row); }
+    row.items.push(it);
+  });
+  rows.forEach(r => r.items.sort((a, b) => a.x - b.x));
+
+  const marginX = Math.min(...rows.map(r => r.items[0].x));
+  const MARGIN_TOL = 15;
+  const GAP_MIN = 25;
+
+  rows.forEach(r => {
+    const isLabelRow = (r.items[0].x - marginX) < MARGIN_TOL;
+    if (isLabelRow) {
+      let bestGap = -1, bestIdx = -1;
+      for (let i = 0; i < r.items.length - 1; i++) {
+        const cur = r.items[i], next = r.items[i + 1];
+        const gap = next.x - (cur.x + cur.w);
+        if (gap > bestGap) { bestGap = gap; bestIdx = i; }
+      }
+      if (bestGap > GAP_MIN && bestIdx !== -1) {
+        r.labelText = r.items.slice(0, bestIdx + 1).map(i => i.str).join(' ');
+        r.valueText = r.items.slice(bestIdx + 1).map(i => i.str).join(' ');
+      } else {
+        r.labelText = r.items.map(i => i.str).join(' ');
+        r.valueText = '';
+      }
+    } else {
+      r.labelText = '';
+      r.valueText = r.items.map(i => i.str).join(' ');
+    }
+    r.fullText = (r.labelText + ' ' + r.valueText).trim();
+  });
+
+  rows.sort((a, b) => b.y - a.y); // top to bottom (PDF y grows upward)
+
+  const labelRowIdx = rows.findIndex(r => r.fullText.indexOf(labelText) !== -1);
+  if (labelRowIdx === -1) return null;
+  // In this template, the first line of a wrapped multi-line cell value can
+  // render slightly ABOVE its own label in the content stream (a quirk of
+  // how the form's table cells are drawn), so widen the start boundary
+  // upward by a small pad — comfortably less than the ~47pt gap between
+  // table rows, so it can't bleed into the previous field.
+  const ROW_PAD = 20;
+  const startY = rows[labelRowIdx].y + ROW_PAD;
+
+  let endY = -Infinity;
+  for (let i = labelRowIdx + 1; i < rows.length; i++) {
+    if (rows[i].fullText.indexOf(boundaryText) !== -1) { endY = rows[i].y; break; }
+  }
+
+  const valueLines = [];
+  rows.forEach(r => {
+    if (r.y <= startY && r.y > endY && r.valueText) {
+      valueLines.push(r.valueText);
+    }
+  });
+
+  const joined = valueLines.join(' ').replace(/\s+/g, ' ').trim();
+  return joined.length ? joined : null;
+}
+
+/* ---------- Photo extraction ---------- */
+async function extractPhotos(pdf) {
+  let counter = 1;
+  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    const page = await pdf.getPage(pageNum);
+    let opList;
+    try {
+      opList = await page.getOperatorList();
+    } catch (e) { continue; }
+
+    const imageNames = new Set();
+    for (let i = 0; i < opList.fnArray.length; i++) {
+      const fn = opList.fnArray[i];
+      if (fn === pdfjsLib.OPS.paintImageXObject || fn === pdfjsLib.OPS.paintJpegXObject) {
+        const name = opList.argsArray[i][0];
+        if (name) imageNames.add(name);
+      }
+    }
+
+    for (const name of imageNames) {
+      try {
+        const img = await getPageImage(page, name);
+        if (!img || img.width < 40 || img.height < 40) continue; // skip icons/decorative art
+        const blob = await imageDataToPngBlob(img);
+        if (!blob) continue;
+        const filename = `page${String(pageNum).padStart(2, '0')}_photo${counter}.png`;
+        extractedPhotos.push({ name: filename, blob, url: URL.createObjectURL(blob), page: pageNum });
+        counter++;
+      } catch (e) {
+        console.warn('Skipping image', name, e);
+      }
+    }
+  }
+}
+
+function getPageImage(page, objName) {
+  return new Promise((resolve) => {
+    const tryCommon = () => {
+      if (page.commonObjs.has(objName)) {
+        resolve(page.commonObjs.get(objName));
+      } else {
+        page.commonObjs.get(objName, resolve);
+      }
+    };
+    if (page.objs.has(objName)) {
+      page.objs.get(objName, resolve);
+    } else {
+      try { tryCommon(); } catch (e) { resolve(null); }
+    }
+  });
+}
+
+async function imageDataToPngBlob(imgObj) {
+  // imgObj can be {width, height, data, kind} (raw) or a Bitmap/ImageBitmap in newer pdf.js
+  const canvas = document.createElement('canvas');
+  if (imgObj instanceof ImageBitmap || (typeof ImageBitmap !== 'undefined' && imgObj && imgObj.constructor && imgObj.constructor.name === 'ImageBitmap')) {
+    canvas.width = imgObj.width; canvas.height = imgObj.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(imgObj, 0, 0);
+  } else if (imgObj && imgObj.bitmap) {
+    canvas.width = imgObj.width; canvas.height = imgObj.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(imgObj.bitmap, 0, 0);
+  } else if (imgObj && imgObj.data && imgObj.width && imgObj.height) {
+    canvas.width = imgObj.width; canvas.height = imgObj.height;
+    const ctx = canvas.getContext('2d');
+    const imageData = ctx.createImageData(imgObj.width, imgObj.height);
+    const src = imgObj.data;
+    const channels = src.length / (imgObj.width * imgObj.height);
+    if (channels === 4) {
+      imageData.data.set(src);
+    } else if (channels === 3) {
+      let j = 0;
+      for (let i = 0; i < src.length; i += 3) {
+        imageData.data[j++] = src[i];
+        imageData.data[j++] = src[i + 1];
+        imageData.data[j++] = src[i + 2];
+        imageData.data[j++] = 255;
+      }
+    } else if (channels === 1) {
+      let j = 0;
+      for (let i = 0; i < src.length; i++) {
+        imageData.data[j++] = src[i];
+        imageData.data[j++] = src[i];
+        imageData.data[j++] = src[i];
+        imageData.data[j++] = 255;
+      }
+    } else {
+      return null;
+    }
+    ctx.putImageData(imageData, 0, 0);
+  } else {
+    return null;
+  }
+  return new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+}
+
+/* ---------- Rendering ---------- */
+function renderFields(results) {
+  fieldsEl.innerHTML = '';
+  FIELD_CONFIG.forEach(cfg => {
+    const value = results[cfg.key];
+    const el = document.createElement('div');
+    el.className = 'field' + (value ? '' : ' missing');
+    el.innerHTML = `
+      <div class="field-accent"></div>
+      <div class="field-body">
+        <div class="field-top">
+          <div class="field-name">${escapeHtml(cfg.name)}</div>
+          <div class="field-tag">p.${cfg.page}</div>
+        </div>
+        <div class="field-value ${value ? '' : 'empty'}">${value ? escapeHtml(value) : 'Not found — check manually'}</div>
+        <div class="field-copy-hint">${value ? 'Click to copy' : ''}</div>
+      </div>
+    `;
+    if (value) {
+      el.addEventListener('click', () => copyField(el, value));
+    }
+    fieldsEl.appendChild(el);
+  });
+}
+
+function copyField(el, value) {
+  navigator.clipboard.writeText(value).then(() => {
+    el.classList.add('copied');
+    const hint = el.querySelector('.field-copy-hint');
+    const prev = hint.textContent;
+    hint.textContent = 'Copied ✓';
+    setTimeout(() => { el.classList.remove('copied'); hint.textContent = prev; }, 1400);
+  }).catch(() => {
+    const hint = el.querySelector('.field-copy-hint');
+    hint.textContent = 'Copy failed — select text manually';
+  });
+}
+
+function renderPhotos() {
+  photosEl.innerHTML = '';
+  if (!extractedPhotos.length) {
+    photosEmptyEl.style.display = 'block';
+    downloadAllWrap.style.display = 'none';
+    return;
+  }
+  photosEmptyEl.style.display = 'none';
+  downloadAllWrap.style.display = 'block';
+
+  extractedPhotos.forEach(p => {
+    const el = document.createElement('div');
+    el.className = 'photo';
+    el.innerHTML = `
+      <img src="${p.url}" alt="${escapeHtml(p.name)}">
+      <div class="meta">
+        <span>p.${p.page}</span>
+        <button>⬇ Save</button>
+      </div>
+    `;
+    el.querySelector('button').addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.href = p.url; a.download = p.name; a.click();
+    });
+    photosEl.appendChild(el);
+  });
+}
+
+downloadAllBtn.addEventListener('click', async () => {
+  downloadAllBtn.disabled = true;
+  downloadAllBtn.textContent = 'Zipping…';
+  const zip = new JSZip();
+  for (const p of extractedPhotos) {
+    zip.file(p.name, p.blob);
+  }
+  const zipBlob = await zip.generateAsync({ type: 'blob' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(zipBlob);
+  a.download = 'report_photos.zip';
+  a.click();
+  downloadAllBtn.disabled = false;
+  downloadAllBtn.textContent = '⬇ Download all photos (.zip)';
+});
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+</script>
+</body>
+</html>
