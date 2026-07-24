@@ -126,12 +126,12 @@
   .field.copied{border-color:var(--ok);}
   .field.missing{cursor:default;}
   .field.missing:hover{border-color:var(--warn);}
+  .field.low-confidence .field-accent{background:var(--orange) !important;}
   .field-accent{width:4px; background:var(--blue); flex-shrink:0;}
   .field.missing .field-accent{background:var(--warn);}
   .field-body{padding:14px 16px; flex:1; min-width:0;}
   .field-top{
     display:flex; align-items:center; justify-content:space-between; gap:10px;
-    margin-bottom:6px;
   }
   .field-name{
     font-family:'Syne', sans-serif;
@@ -141,6 +141,9 @@
   }
   .field-tag{
     font-size:10px; color:var(--text-faint); white-space:nowrap;
+  }
+  .field-matched{
+    font-size:10px; color:var(--text-faint); margin-top:2px; margin-bottom:6px;
   }
   .field-value{
     font-size:13px; line-height:1.55; color:var(--text);
@@ -184,14 +187,14 @@
 <div class="wrap">
   <header>
     <h1>Legionella Report Extractor<span class="dot">.</span></h1>
-    <div class="sub">Upload a previous year's PDF report. Pre-defined fields are pulled automatically — click any field to copy it to your clipboard.</div>
+    <div class="sub">Upload a previous year's PDF report. Fields are located anywhere in the document by matching known label phrasings — works across differently formatted/software-generated reports. Click any field to copy it.</div>
   </header>
 
   <div class="card">
     <div id="dropzone">
       <div class="icon">📄</div>
       <div class="main">Drop PDF here, or click to browse</div>
-      <div class="hint">GoFormz Legionella Risk Assessment · ~24 pages</div>
+      <div class="hint">Legionella Risk Assessment (any software/template)</div>
     </div>
     <input type="file" id="fileInput" accept="application/pdf">
     <div id="filebarWrap" class="hidden" style="margin-top:14px;">
@@ -222,62 +225,85 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs
 
 /* =========================================================================
    FIELD CONFIG — developer-configurable.
-   Each entry defines how to locate a value in the two-column GoFormz layout:
-     page      : 1-indexed PDF page the field lives on
-     label     : text (or leading substring) of the left-column label
-     boundary  : text of the label/heading that marks the END of this field's
-                 value cell (the next row down). Can be another field label
-                 or a section heading.
-     name      : display name shown in the app
-     transform : optional function(rawText) -> string, for "smart" fields
-                 (developer can add normalisation/standardisation logic here)
+
+   This app is designed to work across DIFFERENTLY FORMATTED Legionella
+   report templates (different software, different page counts, different
+   exact wording). Instead of pinning each field to a fixed page number and
+   an exact "next label" boundary string, each field is defined by a list
+   of alternative label phrasings that might introduce it in any template.
+   The app searches the WHOLE document for the first row matching any of
+   these phrasings, then reads forward until it hits the next recognised
+   "landmark" (any other field's label, or a generic structural heading
+   such as "Issue(s) identified/comments", "Risk rating", "Recommendation(s)",
+   "Photo of...", or a new numbered section like "6. Blind ends...").
+
+     key      : internal id
+     name     : display name shown in the app
+     labels   : array of label phrasings (substring match, case-insensitive,
+                whitespace-normalised) that could introduce this field in
+                different templates. Put more specific phrasings first.
+     transform: optional function(rawText) -> string for light normalisation
    ========================================================================= */
 const FIELD_CONFIG = [
   {
     key: 'propertyType',
     name: 'Property Type',
-    page: 1,
-    label: 'Property type:',
-    boundary: 'Assessment date:',
+    labels: ['Property type:', 'Property Type'],
   },
   {
     key: 'systemOverview',
     name: 'System Overview (boiler/water heater, rooms served, outlets)',
-    page: 6,
-    label: 'Brief overview of system including boiler/water',
-    boundary: 'Description of current control strategy, if any:',
+    labels: [
+      'Brief overview of system including boiler/water',
+      'Brief overview of system',
+    ],
   },
   {
-    key: 'part6Issues',
-    name: 'Part 6 — Issues Identified (Shower Heads / Taps / Spray Outlets)',
-    page: 14,
-    label: 'Issue(s) identified/comments:',
-    boundary: 'Risk rating:',
+    key: 'sprayOutletIssues',
+    name: 'Shower Heads / Taps / Spray Outlets — Issues Identified',
+    labels: ['Issue(s) identified/comments'],
+    // Section this block must fall under (matched against the nearest
+    // preceding numbered-section heading), since "Issue(s) identified"
+    // recurs under many sections — this disambiguates which occurrence.
+    sectionHint: ['shower', 'spray', 'tap'],
   },
   {
-    key: 'part6Recs',
-    name: 'Part 6 — Recommendations (Shower Heads / Taps / Spray Outlets)',
-    page: 14,
-    label: 'Recommendation(s):',
-    boundary: 'Shower heads and other spray outlets - control measures:',
+    key: 'sprayOutletRecs',
+    name: 'Shower Heads / Taps / Spray Outlets — Recommendation(s)',
+    labels: ['Recommendation(s)'],
+    sectionHint: ['shower', 'spray', 'tap'],
   },
   {
-    key: 'part7Recs',
-    name: 'Part 7 — Recommendations (Pipework)',
-    page: 16,
-    label: 'Recommendation(s):',
-    boundary: 'Photo(s) of Blind ends in pipework:',
+    key: 'pipeworkRecs',
+    name: 'Blind Ends in Pipework — Recommendation(s)',
+    labels: ['Recommendation(s)'],
+    sectionHint: ['blind end', 'pipework'],
   },
   {
     key: 'certRef',
     name: 'Certificate Reference',
-    page: 24,
-    label: 'Certificate Reference:',
-    boundary: 'Legionella Risk Assessment For:',
+    labels: ['Certificate Reference:', 'Reference:'],
     // "smart" example: strip stray whitespace only — exact copy otherwise
     transform: (v) => v.replace(/\s+/g, '').trim(),
   },
 ];
+
+/* Generic structural landmarks that mark the END of almost any field's
+   value in these report templates, regardless of software/vendor. Field
+   labels above are automatically added to this list too, so any field's
+   value stops as soon as it bumps into another recognised field or one of
+   these headings. */
+const GENERIC_LANDMARKS = [
+  'Issue(s) identified/comments',
+  'Risk rating',
+  'Risk level',
+  'Recommendation(s)',
+  'Photo of',
+  'control measures:',
+  'Elmhurst Energy Systems',
+];
+// Numbered section headers like "6. Blind ends in pipework" also act as
+// hard stops — detected via regex, not string match (see isSectionHeader).
 
 const dropzone = document.getElementById('dropzone');
 const fileInput = document.getElementById('fileInput');
@@ -343,18 +369,21 @@ async function processFile(file) {
     const buf = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
 
+    statusEl.textContent = 'Parsing document layout…';
+    const rows = await buildDocumentRows(pdf);
+
     statusEl.textContent = `Extracting fields (0/${FIELD_CONFIG.length})…`;
     const results = {};
     for (let i = 0; i < FIELD_CONFIG.length; i++) {
       const cfg = FIELD_CONFIG[i];
-      let raw = null;
+      let match = null;
       try {
-        raw = await extractField(pdf, cfg.page, cfg.label, cfg.boundary);
+        match = extractField(rows, cfg);
       } catch (err) {
         console.error('Field extraction failed:', cfg.key, err);
       }
-      if (raw && cfg.transform) raw = cfg.transform(raw);
-      results[cfg.key] = raw;
+      if (match && match.value && cfg.transform) match.value = cfg.transform(match.value);
+      results[cfg.key] = match;
       statusEl.textContent = `Extracting fields (${i + 1}/${FIELD_CONFIG.length})…`;
     }
     renderFields(results);
@@ -371,98 +400,155 @@ async function processFile(file) {
   }
 }
 
-/* ---------- Field extraction: position-based two-column parsing ----------
-   GoFormz tables put labels in a left column starting near the page margin
-   and values in a right column whose x-offset VARIES from table to table
-   (e.g. ~195pt in one table, ~320pt in another on the same page). A single
-   fixed x-threshold can't handle that reliably, so instead each row is
-   classified using its own structure:
-     - Rows that START near the page's left margin are "label rows": we
-       look for the single biggest horizontal gap between words in that
-       row and split there (text before = label, text after = inline
-       value, if any is present on that same line).
-     - Rows that DON'T start near the margin are indented continuation
-       rows (a value wrapping onto a second/third line) — the whole row
-       is treated as value content.
-   This mirrors how the underlying table cells are actually laid out.
+/* ---------- Row building: shared across the whole document ----------
+   Every text row on every page is parsed into { page, y, labelText,
+   valueText, fullText, isLabelRow, isSectionHeader }, then concatenated
+   into ONE ordered list spanning the whole document (page order, then
+   top-to-bottom within a page). This lets fields be located anywhere in
+   the document instead of on a hardcoded page.
 ------------------------------------------------------------------------- */
-async function extractField(pdf, pageNum, labelText, boundaryText) {
-  if (pageNum > pdf.numPages) return null;
-  const page = await pdf.getPage(pageNum);
-  const content = await page.getTextContent();
+async function buildDocumentRows(pdf) {
+  const allRows = [];
+  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    const page = await pdf.getPage(pageNum);
+    const content = await page.getTextContent();
 
-  const items = content.items
-    .filter(it => it.str && it.str.trim().length)
-    .map(it => ({
-      str: it.str,
-      x: it.transform[4],
-      y: it.transform[5],
-      w: it.width || it.str.length * (it.height ? it.height * 0.5 : 5),
-    }));
-  if (!items.length) return null;
+    const items = content.items
+      .filter(it => it.str && it.str.trim().length)
+      .map(it => ({
+        str: it.str,
+        x: it.transform[4],
+        y: it.transform[5],
+        w: it.width || it.str.length * (it.height ? it.height * 0.5 : 5),
+      }));
+    if (!items.length) continue;
 
-  const Y_TOL = 4;
-  const rows = [];
-  items.forEach(it => {
-    let row = rows.find(r => Math.abs(r.y - it.y) < Y_TOL);
-    if (!row) { row = { y: it.y, items: [] }; rows.push(row); }
-    row.items.push(it);
-  });
-  rows.forEach(r => r.items.sort((a, b) => a.x - b.x));
+    const Y_TOL = 4;
+    const rows = [];
+    items.forEach(it => {
+      let row = rows.find(r => Math.abs(r.y - it.y) < Y_TOL);
+      if (!row) { row = { y: it.y, items: [] }; rows.push(row); }
+      row.items.push(it);
+    });
+    rows.forEach(r => r.items.sort((a, b) => a.x - b.x));
 
-  const marginX = Math.min(...rows.map(r => r.items[0].x));
-  const MARGIN_TOL = 15;
-  const GAP_MIN = 25;
+    const marginX = Math.min(...rows.map(r => r.items[0].x));
+    const MARGIN_TOL = 15;
+    const GAP_MIN = 25;
 
-  rows.forEach(r => {
-    const isLabelRow = (r.items[0].x - marginX) < MARGIN_TOL;
-    if (isLabelRow) {
-      let bestGap = -1, bestIdx = -1;
-      for (let i = 0; i < r.items.length - 1; i++) {
-        const cur = r.items[i], next = r.items[i + 1];
-        const gap = next.x - (cur.x + cur.w);
-        if (gap > bestGap) { bestGap = gap; bestIdx = i; }
-      }
-      if (bestGap > GAP_MIN && bestIdx !== -1) {
-        r.labelText = r.items.slice(0, bestIdx + 1).map(i => i.str).join(' ');
-        r.valueText = r.items.slice(bestIdx + 1).map(i => i.str).join(' ');
+    rows.forEach(r => {
+      const isNearMargin = (r.items[0].x - marginX) < MARGIN_TOL;
+      if (isNearMargin) {
+        let bestGap = -1, bestIdx = -1;
+        for (let i = 0; i < r.items.length - 1; i++) {
+          const cur = r.items[i], next = r.items[i + 1];
+          const gap = next.x - (cur.x + cur.w);
+          if (gap > bestGap) { bestGap = gap; bestIdx = i; }
+        }
+        if (bestGap > GAP_MIN && bestIdx !== -1) {
+          r.labelText = r.items.slice(0, bestIdx + 1).map(i => i.str).join(' ');
+          r.valueText = r.items.slice(bestIdx + 1).map(i => i.str).join(' ');
+        } else {
+          r.labelText = r.items.map(i => i.str).join(' ');
+          r.valueText = '';
+        }
       } else {
-        r.labelText = r.items.map(i => i.str).join(' ');
-        r.valueText = '';
+        r.labelText = '';
+        r.valueText = r.items.map(i => i.str).join(' ');
       }
-    } else {
-      r.labelText = '';
-      r.valueText = r.items.map(i => i.str).join(' ');
+      r.fullText = (r.labelText + ' ' + r.valueText).trim();
+      r.page = pageNum;
+      // A row "looks like a label" if it ends in ? or : (with optional
+      // trailing content) OR matches a numbered section heading like
+      // "6. Blind ends in pipework"
+      r.isSectionHeader = /^\d+\.\s+\S/.test(r.labelText.trim()) && !r.valueText;
+      r.isQuestionRow = /[?:]\s*$/.test(r.labelText.trim()) || (r.labelText && r.valueText);
+      allRows.push(r);
+    });
+  }
+  // Sort by page, then top-to-bottom (PDF y grows upward, so descending y)
+  allRows.sort((a, b) => a.page - b.page || b.y - a.y);
+  return allRows;
+}
+
+function norm(s) {
+  return (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/* Is this row one of the generic structural landmarks, any configured
+   field's label, or a numbered section heading? Used as a stop condition
+   when reading a field's value forward through the document. */
+function isLandmark(row, allLabelVariants) {
+  if (row.isSectionHeader) return true;
+  const t = norm(row.fullText);
+  if (!t) return false;
+  for (const lbl of GENERIC_LANDMARKS) {
+    if (t.indexOf(norm(lbl)) !== -1) return true;
+  }
+  for (const lbl of allLabelVariants) {
+    if (t.indexOf(norm(lbl)) !== -1) return true;
+  }
+  return false;
+}
+
+/* ---------- Generic, document-wide field extraction ---------- */
+function extractField(rows, cfg) {
+  const allLabelVariants = FIELD_CONFIG.flatMap(c => c.labels);
+
+  // Find candidate label rows anywhere in the doc matching any label variant.
+  const candidates = [];
+  rows.forEach((r, idx) => {
+    const t = norm(r.labelText) || norm(r.fullText);
+    for (const lbl of cfg.labels) {
+      if (t.indexOf(norm(lbl)) !== -1) {
+        candidates.push({ idx, row: r, label: lbl });
+        break;
+      }
     }
-    r.fullText = (r.labelText + ' ' + r.valueText).trim();
   });
+  if (!candidates.length) return null;
 
-  rows.sort((a, b) => b.y - a.y); // top to bottom (PDF y grows upward)
-
-  const labelRowIdx = rows.findIndex(r => r.fullText.indexOf(labelText) !== -1);
-  if (labelRowIdx === -1) return null;
-  // In this template, the first line of a wrapped multi-line cell value can
-  // render slightly ABOVE its own label in the content stream (a quirk of
-  // how the form's table cells are drawn), so widen the start boundary
-  // upward by a small pad — comfortably less than the ~47pt gap between
-  // table rows, so it can't bleed into the previous field.
-  const ROW_PAD = 20;
-  const startY = rows[labelRowIdx].y + ROW_PAD;
-
-  let endY = -Infinity;
-  for (let i = labelRowIdx + 1; i < rows.length; i++) {
-    if (rows[i].fullText.indexOf(boundaryText) !== -1) { endY = rows[i].y; break; }
+  // If a sectionHint is provided, prefer the candidate whose nearest
+  // preceding section heading matches the hint (disambiguates a label
+  // like "Recommendation(s)" that appears many times in the document).
+  let chosen = candidates[0];
+  if (cfg.sectionHint) {
+    for (const c of candidates) {
+      let heading = '';
+      for (let i = c.idx; i >= 0; i--) {
+        if (rows[i].isSectionHeader) { heading = norm(rows[i].labelText); break; }
+      }
+      if (cfg.sectionHint.some(h => heading.indexOf(h) !== -1)) {
+        chosen = c;
+        break;
+      }
+    }
   }
 
+  const startIdx = chosen.idx;
+  const startRow = chosen.row;
+
+  // Inline value on the same row as the label (if the template put it there)
+  let inlineValue = startRow.valueText ? startRow.valueText.trim() : '';
+  // If the label itself had trailing text after the matched phrase, split it off
+  if (!inlineValue && startRow.labelText) {
+    const idxInLabel = norm(startRow.labelText).indexOf(norm(chosen.label));
+    const after = startRow.labelText.slice(idxInLabel + chosen.label.length).trim();
+    if (after) inlineValue = after;
+  }
+
+  // Read forward collecting continuation/value rows until the next landmark
   const valueLines = [];
-  rows.forEach(r => {
-    if (r.y <= startY && r.y > endY && r.valueText) {
-      valueLines.push(r.valueText);
-    }
-  });
+  if (inlineValue) valueLines.push(inlineValue);
+  for (let i = startIdx + 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (isLandmark(r, allLabelVariants)) break;
+    if (r.fullText) valueLines.push(r.fullText);
+  }
 
   const joined = valueLines.join(' ').replace(/\s+/g, ' ').trim();
-  return joined.length ? joined : null;
+  if (!joined) return null;
+  return { value: joined, page: startRow.page, matchedLabel: chosen.label };
 }
 
 /* ---------- Photo extraction ---------- */
@@ -566,7 +652,8 @@ async function imageDataToPngBlob(imgObj) {
 function renderFields(results) {
   fieldsEl.innerHTML = '';
   FIELD_CONFIG.forEach(cfg => {
-    const value = results[cfg.key];
+    const match = results[cfg.key];
+    const value = match ? match.value : null;
     const el = document.createElement('div');
     el.className = 'field' + (value ? '' : ' missing');
     el.innerHTML = `
@@ -574,8 +661,9 @@ function renderFields(results) {
       <div class="field-body">
         <div class="field-top">
           <div class="field-name">${escapeHtml(cfg.name)}</div>
-          <div class="field-tag">p.${cfg.page}</div>
+          <div class="field-tag">${value ? 'p.' + match.page : ''}</div>
         </div>
+        ${value ? `<div class="field-matched">matched: "${escapeHtml(match.matchedLabel)}"</div>` : ''}
         <div class="field-value ${value ? '' : 'empty'}">${value ? escapeHtml(value) : 'Not found — check manually'}</div>
         <div class="field-copy-hint">${value ? 'Click to copy' : ''}</div>
       </div>
